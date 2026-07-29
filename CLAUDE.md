@@ -7,10 +7,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 **Silo** — OSS Kotlin/Ktor replacement for the EOL Gradle Remote Build Cache Node. Drop-in HTTP
 server speaking the Gradle build cache protocol. Fat-jar and multi-arch Docker. Apache-2.0.
 
-Status: pre-scaffold. The repo currently holds docs and CI/Docker scaffolding; the Gradle build
-and Kotlin source are filed as GitHub issues #1–#5 and will land via PRs.
-
-Approved bootstrap plan: `~/.claude-work/plans/project-goal-and-archetecture-mossy-naur.md`.
+Status: shipped, released, latest `v0.2.x`. Protocol, storage, SQLite metadata, auth
+(Basic + OIDC), eviction, metrics, admin dashboard, and self-update are all live. What's left —
+S3/GCS backends, compression, replication — is tracked on the
+[v0.2 milestone](https://github.com/chrisjenx/silo/milestone/2).
 
 ## Stack
 
@@ -21,7 +21,8 @@ Approved bootstrap plan: `~/.claude-work/plans/project-goal-and-archetecture-mos
 - Micrometer + Prometheus for metrics
 - Logback + logstash-encoder (JSON logs)
 - kotest 6 for tests (`testApplication { }` for HTTP)
-- Kobweb (Compose-HTML, static export) for the admin SPA
+- Kobweb (Compose-HTML, static export) for the admin SPA — not built yet; today's admin UI is
+  static HTML/CSS/JS (see `web/README.md`)
 - Shadow plugin for the fat jar; `docker buildx` for multi-arch images
 
 **Forbidden**: Spring, Koin in core, Jackson, ORMs (Hibernate/Exposed for cache data — use plain JDBC against SQLite), `!!` (detekt blocks it), `runBlocking` outside `main` and tests.
@@ -51,13 +52,14 @@ Multi-module Gradle build (Kotlin DSL), package root `com.chrisjenx.silo`:
 :metrics           - Micrometer/Prometheus wiring
 :server            - Ktor app, routes, auth, config
 :server-update     - full-jar assembly: :server + the `update` Subcommand plugin (:updater)
-:web               - Kobweb SPA (separate composite project under web/)
+:web               - Kobweb SPA, not yet in the build — scaffold only, see web/README.md
 :bench             - kotlinx-benchmark/JMH
 :test-fixtures     - shared kotest helpers (TmpCacheRoot, TestKeys, FakeClock)
 ```
 
-The `:server` module never depends on Kobweb; the SPA is built independently and the static
-export is copied into `:server/src/main/resources/static/admin/` at assembly time.
+Once `:web` lands, `:server` still won't depend on Kobweb — the SPA builds independently and its
+static export gets copied into `:server/src/main/resources/static/admin/` at assembly time. For
+now that directory holds a hand-written placeholder.
 
 New module build files apply the `buildSrc` convention plugins: pure-Kotlin modules mirror
 `:protocol` (`silo.coverage-conventions` + `silo.testing-conventions`); `:server` uses
@@ -125,7 +127,7 @@ Red → green → refactor. No production code without a failing test first, wit
 - Source sets split: `src/unitTest/kotlin` and `src/integrationTest/kotlin`. CI runs both.
 - Every `CacheStore` implementation extends the shared `CacheStoreContractSpec` in `:test-fixtures`.
 - kotest-property generators for fuzzing key parsing and store round-trips.
-- Coverage gate: 80% line on `:protocol` and `:storage` via Kover.
+- Coverage gate: 80% line via Kover on every pure-Kotlin module (see Module layout).
 
 ## How to add a storage backend
 
@@ -152,7 +154,6 @@ Once `:server` and friends exist:
 ./gradlew ktlintCheck detekt                    # lint (or just :<module>:check)
 ./gradlew koverHtmlReport                       # coverage
 ./gradlew :bench:benchmark                      # JMH micro-benchmarks
-./gradlew :web:kobwebExport                     # build admin SPA bundle
 k6 run bench/k6/smoke.js                        # local load smoke
 docker buildx build --platform linux/amd64,linux/arm64 -t silo:dev .
 ```
@@ -194,7 +195,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -t silo:dev .
 
 ## References
 
-- Bootstrap plan: `~/.claude-work/plans/project-goal-and-archetecture-mossy-naur.md`
+- Roadmap / open work: [issue tracker](https://github.com/chrisjenx/silo/issues), [v0.2 milestone](https://github.com/chrisjenx/silo/milestone/2)
 - Design language: `docs/design.md`
 - Requirements and limits: `docs/limits.md`
 - HOCON config reference: `docs/configuration.md`

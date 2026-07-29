@@ -88,7 +88,7 @@ against the rules above on every pull request.
 
 - New code needs unit tests. Network/disk paths need integration tests under `src/integrationTest/kotlin`.
 - Storage backends must extend `CacheStoreContractSpec` and all tests must pass before merging.
-- Coverage gates: 80% line on `:protocol` and `:storage` modules.
+- Coverage gates: 80% line via Kover on every pure-Kotlin module.
 - Performance-sensitive changes need a benchmark in `:bench` and may be gated by `bench.yml`.
 
 ## PR review SLO

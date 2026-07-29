@@ -42,13 +42,13 @@ build cache had no maintained option. Silo fills that gap.
 ## Features
 
 - Full Gradle HTTP build cache protocol (`GET`, `PUT`, `HEAD`)
-- Pluggable storage — filesystem in v0.1; S3 and GCS planned for v0.2
-- HTTP Basic auth with read-only and read-write user split
+- Pluggable storage — filesystem today; S3 and GCS on the roadmap
+- HTTP Basic and OIDC/Bearer auth, with read-only and read-write role mapping
 - LRU eviction with TTL, byte-cap, entry-cap, and reserved-free-space thresholds
 - Prometheus `/metrics`, JSON-structured logs, `/health` and `/ready`
-- Retro-terminal admin SPA (Kobweb) — phosphor green, amber CRT, or paper-tape themes
+- Retro-terminal admin SPA — phosphor green, amber CRT, or paper-tape themes
 - Atomic content-addressed writes with SQLite (WAL) metadata index
-- Multi-arch Docker (linux/amd64, linux/arm64) and a single fat jar
+- Multi-arch Docker (linux/amd64, linux/arm64), a fat jar, and built-in self-update
 - JVM 21+ — virtual threads, modern Ktor, no native image required
 
 ## Quick start
@@ -150,7 +150,7 @@ The full docs site is published at **<https://chrisjenx.github.io/silo/>**.
 
 ## Comparison
 
-| Feature | Silo v0.1 | Develocity Build Cache Node |
+| Feature | Silo | Develocity Build Cache Node |
 |---|---|---|
 | License | Apache-2.0 | Commercial |
 | Cost | Free | Per-seat |
@@ -161,17 +161,16 @@ The full docs site is published at **<https://chrisjenx.github.io/silo/>**.
 | Atomic writes | Yes | Yes |
 | TTL eviction | Yes | Yes |
 | Multi-arch Docker | linux/amd64, linux/arm64 | linux/amd64 |
-| Replication | Planned (v0.3+) | Yes |
+| Replication | Planned | Yes |
 | Resource footprint | ~150 MB RAM idle | ~1 GB+ |
 
 _Not affiliated with or endorsed by Gradle Inc. or Gradle Build Tool®._
 
 ## Status
 
-Alpha. The v0.1 walking-skeleton is complete and **released** (latest
-[`v0.1.x`](https://github.com/chrisjenx/silo/releases)); work continues on
-[v0.2 hardening](https://github.com/chrisjenx/silo/milestone/2) (S3/GCS
-backends, compression, replication).
+Alpha. The v0.1 walking-skeleton and self-update are shipped and released (latest
+[`v0.2.x`](https://github.com/chrisjenx/silo/releases)); [v0.2 hardening](https://github.com/chrisjenx/silo/milestone/2)
+continues — S3/GCS backends, compression, and replication are still open.
 
 ## Building from source
 
