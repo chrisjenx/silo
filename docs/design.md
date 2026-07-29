@@ -249,7 +249,7 @@ Social card (1200×630): black background, phosphor-green figlet wordmark center
 ## Implementation notes
 
 - Tokens are CSS custom properties at `:root[data-theme="phosphor|amber|paper"]`.
-- Kobweb exposes them as a `SiloTokens` object (`Modifier.color(SiloTokens.fg)` etc.).
+- Once the Kobweb SPA lands it'll expose them as a `SiloTokens` object (`Modifier.color(SiloTokens.fg)` etc.); until then, plain CSS vars plus `silo-tokens.js` are what actually ships.
 - No external JS animation libraries.
 - Theme switch persists in `localStorage`. Default = phosphor.
 - All ASCII art is in a `<pre>` block with `font-family: var(--silo-font-mono)` — never an image.
