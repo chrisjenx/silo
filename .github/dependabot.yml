@@ -43,6 +43,7 @@ updates:
           - org.jetbrains.kotlinx:kotlinx-benchmark*
       # Everything else: batch minor/patch into one PR; majors stay individual.
       libraries:
+        patterns: ["*"]
         update-types: [minor, patch]
 
   - package-ecosystem: github-actions
