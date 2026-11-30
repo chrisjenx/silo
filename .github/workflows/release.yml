@@ -44,8 +44,8 @@ jobs:
           # and the README quickstart depend on); the slim jar ships alongside it.
           cp modules/server-update/build/libs/silo-*-all.jar dist/silo.jar
           cp modules/server/build/libs/silo-*-slim.jar dist/silo-slim.jar
-          cp modules/server-update/build/reports/bom.json dist/silo-sbom.cdx.json
-          cp modules/server/build/reports/bom.json dist/silo-slim-sbom.cdx.json
+          cp modules/server-update/build/reports/cyclonedx/bom.json dist/silo-sbom.cdx.json
+          cp modules/server/build/reports/cyclonedx/bom.json dist/silo-slim-sbom.cdx.json
           (cd dist && sha256sum silo.jar silo-slim.jar silo-sbom.cdx.json silo-slim-sbom.cdx.json > checksums.txt)
 
       # Publish both CycloneDX SBOMs to a Dependency-Track instance for
