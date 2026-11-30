@@ -22,6 +22,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 ktlint {
+    version.set(the<org.gradle.accessors.dm.LibrariesForLibs>().versions.ktlintEngine.get())
     android.set(false)
     ignoreFailures.set(false)
     enableExperimentalRules.set(false)
