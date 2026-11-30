@@ -16,6 +16,7 @@
         { "type": "test", "section": "Tests", "hidden": true }
       ],
       "include-v-in-tag": true,
+      "extra-files": ["gradle.properties"],
       "draft": false,
       "prerelease": false
     }
