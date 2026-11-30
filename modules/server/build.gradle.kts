@@ -35,6 +35,10 @@ tasks.named<ShadowJar>("shadowJar") {
         attributes["Implementation-SHA"] = commitSha
     }
     mergeServiceFiles()
+    // Shadow 9 defaults duplicatesStrategy to EXCLUDE, which drops duplicate
+    // META-INF/services files *before* mergeServiceFiles() sees them. Let service
+    // files through so they merge (see :server-update for the entries this lost).
+    filesMatching("META-INF/services/**") { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
 }
 
 dependencies {

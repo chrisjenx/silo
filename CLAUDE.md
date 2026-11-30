@@ -15,7 +15,7 @@ S3/GCS backends, compression, replication — is tracked on the
 ## Stack
 
 - Kotlin 2.x latest stable, JVM 21+ (virtual threads)
-- Ktor 3.5, Netty engine (high-throughput streaming binary)
+- Ktor 3.6, Netty engine (high-throughput streaming binary)
 - Gradle with Kotlin DSL, **multi-module** layout
 - SQLite WAL (`org.xerial:sqlite-jdbc`) for the metadata index
 - Micrometer + Prometheus for metrics
