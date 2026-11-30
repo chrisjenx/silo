@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # --- Stage 1: build ---
-FROM gradle:9.5-jdk21-alpine AS build
+FROM gradle:9.9-jdk21-alpine AS build
 WORKDIR /src
 
 # Copy the whole project and build the fat jar. A "copy build scripts
