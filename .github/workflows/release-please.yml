@@ -14,7 +14,9 @@ jobs:
     steps:
       - uses: googleapis/release-please-action@v5
         with:
-          release-type: simple
+          # No `release-type` input here: passing one makes the action ignore
+          # config-file/manifest-file (so extra-files, changelog-sections and
+          # bump-minor-pre-major were silently skipped). The type lives in the config.
           target-branch: main
           config-file: .release-please-config.json
           manifest-file: .release-please-manifest.json
