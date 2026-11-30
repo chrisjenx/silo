@@ -240,6 +240,7 @@ private suspend fun ApplicationCall.authorizeRead(auth: AuthSettings): Boolean {
         principal != null && Role.READ in principal.roles -> true
         principal == null && auth.anonymousRead -> true
         principal == null -> {
+            response.headers.append(HttpHeaders.WWWAuthenticate, "Basic realm=\"silo\", charset=\"UTF-8\"")
             respond(HttpStatusCode.Unauthorized)
             false
         }

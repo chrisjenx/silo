@@ -28,6 +28,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import java.nio.file.Path
@@ -72,9 +73,27 @@ class AdminConfigSpec : StringSpec({
             services.metadataIndex.close()
         }
     }
+
+    "GET admin endpoints without credentials return 401 with a WWW-Authenticate challenge" {
+        TmpCacheRoot.create("silo-admin-401-").use { root ->
+            val services = buildConfigServices(root, anonymousRead = false)
+            testApplication {
+                application { installSiloModule(services) }
+                listOf("/api/stats", "/api/stream/stats", "/api/storage", "/api/config").forEach { path ->
+                    val response = client.get(path)
+                    response.status shouldBe HttpStatusCode.Unauthorized
+                    response.headers[HttpHeaders.WWWAuthenticate]?.startsWith("Basic") shouldBe true
+                }
+            }
+            services.metadataIndex.close()
+        }
+    }
 })
 
-private fun buildConfigServices(root: Path): SiloServices {
+private fun buildConfigServices(
+    root: Path,
+    anonymousRead: Boolean = true,
+): SiloServices {
     val config =
         SiloConfig(
             port = 0,
@@ -99,7 +118,7 @@ private fun buildConfigServices(root: Path): SiloServices {
         storageRootLock = null,
         auth =
             AuthSettings(
-                anonymousRead = true,
+                anonymousRead = anonymousRead,
                 users = UserStore(emptyList()),
                 verifier = PasswordVerifier(),
             ),
