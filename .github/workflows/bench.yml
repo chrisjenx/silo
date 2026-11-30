@@ -87,8 +87,16 @@ jobs:
             -Pthreshold=0.10 \
             -Psummary=bench-summary.md
 
+      - name: Write results to job summary
+        if: github.event_name == 'pull_request' && always()
+        run: cat bench-summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "_No bench summary was produced._" >> "$GITHUB_STEP_SUMMARY"
+
+      # Best-effort: fork and Dependabot PRs get a read-only GITHUB_TOKEN, so creating the
+      # comment 403s ("Resource not accessible by integration"). That must not fail the job;
+      # the gate below is the real verdict and the job summary above always has the numbers.
       - name: Comment results on PR
         if: github.event_name == 'pull_request' && always()
+        continue-on-error: true
         uses: actions/github-script@v7
         with:
           script: |

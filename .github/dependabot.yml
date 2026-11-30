@@ -1,0 +1,75 @@
+# Dependabot version updates (weekly PRs) for every ecosystem in the repo.
+# Security updates are enabled in repo settings and reuse this config (labels,
+# commit-message prefix), so they also pass commitlint.
+#
+# Coupled toolchains are grouped so they land in one PR that CI can validate as a
+# unit (e.g. Kotlin + the KSP/serialization plugins; Ktor's modules).
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: chore
+      include: scope
+    labels: [dependencies]
+    ignore:
+      # Pinned on purpose: bumping the engine reformats the repo. Upgrade it in a
+      # dedicated ktlintFormat-only PR (see gradle/libs.versions.toml).
+      - dependency-name: com.pinterest.ktlint:*
+    groups:
+      kotlin:
+        patterns:
+          - org.jetbrains.kotlin*
+          - org.jetbrains.kotlinx:kotlinx-coroutines*
+          - org.jetbrains.kotlinx:kotlinx-serialization*
+      ktor:
+        patterns: [io.ktor*]
+      kotest:
+        patterns: [io.kotest*]
+      build-plugins:
+        patterns:
+          - com.gradleup.shadow*
+          - com.diffplug.spotless*
+          - org.jetbrains.kotlinx.kover*
+          - org.jetbrains.kotlinx:kover*
+          - org.jlleitschuh.gradle*
+          - io.gitlab.arturbosch.detekt*
+          - org.cyclonedx*
+          - org.jetbrains.kotlinx.benchmark*
+          - org.jetbrains.kotlinx:kotlinx-benchmark*
+      # Everything else: batch minor/patch into one PR; majors stay individual.
+      libraries:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci
+      include: scope
+    labels: [dependencies]
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: chore
+      include: scope
+    labels: [dependencies]
+    ignore:
+      # Stay on the JDK 21 LTS line the project targets (jvmToolchain(21)).
+      - dependency-name: eclipse-temurin
+        update-types: [version-update:semver-major]
+      - dependency-name: gradle
+        update-types: [version-update:semver-major]
