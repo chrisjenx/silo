@@ -56,6 +56,18 @@ jobs:
           fi
           echo "Jar split verified: slim excludes the updater, full includes it."
 
+      - name: Verify jar version matches the release-please manifest
+        run: |
+          want=$(jq -r '."."' .release-please-manifest.json)
+          for jar in modules/server/build/libs/silo-*-slim.jar modules/server-update/build/libs/silo-*-all.jar; do
+            got=$(unzip -p "$jar" META-INF/MANIFEST.MF | tr -d '\r' | sed -n 's/^Implementation-Version: //p')
+            if [ "$got" != "$want" ]; then
+              echo "::error::$jar has Implementation-Version '$got', expected '$want' (gradle.properties silo.version out of sync with .release-please-manifest.json)"
+              exit 1
+            fi
+          done
+          echo "Jar version $want matches .release-please-manifest.json."
+
       - name: Publish JUnit annotations
         if: always()
         uses: mikepenz/action-junit-report@v6

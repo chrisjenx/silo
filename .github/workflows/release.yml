@@ -34,6 +34,18 @@ jobs:
         # self-updater — shipped for locked-down/security-sensitive deploys.
         run: ./gradlew --no-daemon :server-update:shadowJar :server:shadowJar -Psilo.commit="${GITHUB_SHA:0:7}"
 
+      - name: Verify jar version matches the tag
+        # silo.version (gradle.properties) is bumped by release-please; a mismatch would
+        # ship a jar whose `silo update` / --version report the wrong release.
+        run: |
+          want="${GITHUB_REF_NAME#v}"
+          for jar in modules/server-update/build/libs/silo-*-all.jar modules/server/build/libs/silo-*-slim.jar; do
+            got=$(unzip -p "$jar" META-INF/MANIFEST.MF | tr -d '\r' | sed -n 's/^Implementation-Version: //p')
+            if [ "$got" != "$want" ]; then
+              echo "::error::$jar has Implementation-Version '$got' but the tag is '$GITHUB_REF_NAME'"; exit 1
+            fi
+          done
+
       - name: Generate SBOMs (CycloneDX)
         run: ./gradlew --no-daemon :server-update:cyclonedxBom :server:cyclonedxBom
 

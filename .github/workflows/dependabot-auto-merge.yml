@@ -1,0 +1,48 @@
+name: Dependabot auto-merge
+
+# Auto-approves and enables auto-merge (squash) for Dependabot *patch* updates only.
+# GitHub still merges only once every required check is green, so a patch bump that
+# breaks the build just sits there for a human. Minor/major bumps (and grouped PRs
+# containing any minor/major bump: fetch-metadata reports the highest update type)
+# always wait for a human review.
+#
+# Caveat: merges performed via GITHUB_TOKEN don't trigger `push` workflows on main
+# (CI / CodeQL / dependency submission / release-please). They catch up on the next
+# human-authored push; chore(deps) commits never cut a release on their own anyway.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    name: approve + auto-merge patch updates
+    runs-on: ubuntu-latest
+    # Check the PR author, not github.actor: a human re-running the job must not
+    # make a non-Dependabot PR eligible.
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'chrisjenx/silo'
+    steps:
+      - name: Fetch Dependabot metadata
+        id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      - name: Approve and enable auto-merge
+        if: steps.meta.outputs.update-type == 'version-update:semver-patch'
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPS: ${{ steps.meta.outputs.dependency-names }}
+        run: |
+          # Re-approve on every run: branch protection dismisses stale approvals
+          # when Dependabot rebases (synchronize).
+          gh pr review --approve "$PR_URL" --body "Auto-approved: Dependabot patch update ($DEPS)."
+          gh pr merge --auto --squash "$PR_URL"
+
+      - name: Leave non-patch updates for review
+        if: steps.meta.outputs.update-type != 'version-update:semver-patch'
+        env:
+          UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+        run: echo "update-type=$UPDATE_TYPE; not auto-merging, needs a human review."
