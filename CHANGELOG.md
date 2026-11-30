@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/chrisjenx/silo/compare/v0.2.0...v0.2.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **deps:** patch 43 known CVEs; bump Kotlin 2.4, Ktor 3.6, Gradle 9.9 ([#154](https://github.com/chrisjenx/silo/issues/154)) ([7e4b2d6](https://github.com/chrisjenx/silo/commit/7e4b2d60b36b22870f67e1d4d405bf55899fc639))
+* send WWW-Authenticate challenge on admin API 401s ([#152](https://github.com/chrisjenx/silo/issues/152)) ([ec1720b](https://github.com/chrisjenx/silo/commit/ec1720b941e744b07ab53a6719d9a66214a23213))
+
 ## [0.2.0](https://github.com/chrisjenx/silo/compare/v0.1.3...v0.2.0) (2026-06-08)
 
 
