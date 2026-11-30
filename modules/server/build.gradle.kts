@@ -59,6 +59,10 @@ dependencies {
 
     implementation(libs.logback.classic)
     implementation(libs.logstash.logback.encoder)
+    // Not a Jackson dependency of ours (Jackson is banned in core): logstash-logback-encoder
+    // pulls Jackson 3 transitively; this BOM only raises it past known CVEs. Drop once the
+    // encoder's own floor is patched.
+    implementation(platform(libs.jackson3.bom))
     implementation(libs.slf4j.api)
 
     "unitTestImplementation"(project(":test-fixtures"))
