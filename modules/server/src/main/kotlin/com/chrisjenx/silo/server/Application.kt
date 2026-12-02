@@ -48,11 +48,13 @@ import io.ktor.server.plugins.callid.callIdMdc
 import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.defaultheaders.DefaultHeaders
 import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.plugins.statuspages.StatusPagesConfig
 import io.ktor.server.request.path
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ClosedByteChannelException
 import org.slf4j.LoggerFactory
 import org.slf4j.event.Level
 import java.nio.file.Files
@@ -237,12 +239,29 @@ private fun Application.installSiloPlugins(services: SiloServices) {
         format { call -> "[${call.response.status()}] ${call.request.local.method.value} ${call.request.path()}" }
     }
     install(StatusPages) {
-        exception<Throwable> { call, cause ->
-            LoggerFactory.getLogger("com.chrisjenx.silo.server.errors")
-                .error("unhandled error on ${call.request.path()}", cause)
-            call.respond(HttpStatusCode.InternalServerError)
-        }
+        siloExceptionHandling()
         status(HttpStatusCode.NotFound) { call, _ -> respondAdminNotFound(call) }
+    }
+}
+
+const val ERRORS_LOGGER = "com.chrisjenx.silo.server.errors"
+private val CACHE_KEY_IN_PATH = Regex("(/cache/[a-f0-9]{12})[a-f0-9]+")
+
+/**
+ * Catch-all for handler failures. A client hanging up mid-response (cancelled build, closed
+ * dashboard tab) is routine, so it logs at DEBUG; anything else is ERROR + 500. Paths are logged
+ * with cache keys cut to 12 chars (CLAUDE.md logging rule).
+ */
+fun StatusPagesConfig.siloExceptionHandling() {
+    exception<Throwable> { call, cause ->
+        val log = LoggerFactory.getLogger(ERRORS_LOGGER)
+        val path = call.request.path().replace(CACHE_KEY_IN_PATH, "$1")
+        if (cause is ClosedByteChannelException) {
+            log.debug("client closed connection on {}", path)
+            return@exception
+        }
+        log.error("unhandled error on $path", cause)
+        if (!call.response.isCommitted) call.respond(HttpStatusCode.InternalServerError)
     }
 }
 

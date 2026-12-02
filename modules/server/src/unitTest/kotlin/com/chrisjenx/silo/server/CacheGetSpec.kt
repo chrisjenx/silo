@@ -50,10 +50,12 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.io.Buffer
 import kotlinx.io.RawSource
 import kotlinx.io.write
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 
@@ -153,14 +155,45 @@ class CacheGetSpec : BehaviorSpec({
             }
         }
     }
+
+    given("an entry whose storage read fails after the 200 headers were sent") {
+        `when`("a client downloads it") {
+            then("the transfer is aborted short of Content-Length and the entry is purged") {
+                val handle = PatternReadHandle(64L * 1024 * 1024, failAfterBytes = 2L * 1024 * 1024)
+                val store = SingleEntryStore(handle)
+                serveOverSocket(store) { conn ->
+                    conn.responseCode shouldBe HttpStatusCode.OK.value
+                    val received = runCatching { conn.inputStream.use { it.readAllBytes().size.toLong() } }
+                    // Either the read throws (premature EOF) or it ends early: never a full body.
+                    (received.getOrNull() ?: 0L) shouldBeLessThan handle.sizeBytes
+                }
+                withTimeout(30.seconds) { handle.closed.await() }
+                store.deleted shouldBe listOf(TestKeys.valid(seed = 3))
+            }
+        }
+    }
 })
 
-/**
- * Serves [handle] from a real Netty server, reads its first MiB over a socket, disconnects, and waits
- * for close. A client hanging up is routine (a cancelled build), so it must not reach the app's
- * StatusPages catch-all, which logs at ERROR with the full key.
- */
+/** Reads the first MiB of [handle] over a socket, disconnects, and waits for the route to close it. */
 private suspend fun fetchFirstMiBThenDisconnect(handle: PatternReadHandle) {
+    serveOverSocket(SingleEntryStore(handle)) { conn ->
+        conn.responseCode shouldBe HttpStatusCode.OK.value
+        conn.getHeaderField(HttpHeaders.ContentLength) shouldBe handle.sizeBytes.toString()
+        val head = conn.inputStream.readNBytes(1024 * 1024)
+        head.contentEquals(ByteArray(head.size) { PATTERN[it % PATTERN_PERIOD] }) shouldBe true
+    }
+    withTimeout(30.seconds) { handle.closed.await() }
+}
+
+/**
+ * Runs the cache routes on a real Netty server, opens a GET to [store]'s entry and hands the
+ * connection to [client], then disconnects. Asserts nothing reached the StatusPages catch-all:
+ * client hang-ups and storage failures mid-stream are handled in the route, not as ERROR 500s.
+ */
+private suspend fun serveOverSocket(
+    store: SingleEntryStore,
+    client: (HttpURLConnection) -> Unit,
+) {
     val unhandled = ConcurrentLinkedQueue<Throwable>()
     val auth =
         AuthSettings(
@@ -174,7 +207,7 @@ private suspend fun fetchFirstMiBThenDisconnect(handle: PatternReadHandle) {
             install(StatusPages) { exception<Throwable> { _, cause -> unhandled += cause } }
             routing {
                 cacheRoutes(
-                    store = SingleEntryStore(handle),
+                    store = store,
                     auth = auth,
                     maxEntryBytes = Long.MAX_VALUE,
                     spaceGuard = ReservedSpaceGuard(UnlimitedFreeSpace, 0, 0),
@@ -189,14 +222,10 @@ private suspend fun fetchFirstMiBThenDisconnect(handle: PatternReadHandle) {
         conn.connectTimeout = 10_000
         conn.readTimeout = 10_000
         try {
-            conn.responseCode shouldBe HttpStatusCode.OK.value
-            conn.getHeaderField(HttpHeaders.ContentLength) shouldBe handle.sizeBytes.toString()
-            val head = conn.inputStream.readNBytes(1024 * 1024)
-            head.contentEquals(ByteArray(head.size) { PATTERN[it % PATTERN_PERIOD] }) shouldBe true
+            client(conn)
         } finally {
             conn.disconnect()
         }
-        withTimeout(30.seconds) { handle.closed.await() }
     } finally {
         server.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
     }
@@ -211,10 +240,12 @@ private val PATTERN = ByteArray(PATTERN_PERIOD * 64) { (it % PATTERN_PERIOD).toB
 
 /**
  * A [CacheReadHandle] whose body lazily generates [sizeBytes] repeating pattern bytes, so tests can
- * serve multi-GiB entries without disk or heap. Records how far the server read and when it closed.
+ * serve multi-GiB entries without disk or heap. Records how far the server read and when it closed;
+ * [failAfterBytes] simulates a disk error partway through.
  */
 private class PatternReadHandle(
     override val sizeBytes: Long,
+    private val failAfterBytes: Long = Long.MAX_VALUE,
 ) : CacheReadHandle {
     @Volatile var bytesRead = 0L
     val closed = CompletableDeferred<Unit>()
@@ -226,6 +257,7 @@ private class PatternReadHandle(
                 byteCount: Long,
             ): Long {
                 if (bytesRead >= sizeBytes) return -1
+                if (bytesRead >= failAfterBytes) throw IOException("simulated disk read error")
                 val offset = (bytesRead % PATTERN_PERIOD).toInt()
                 val n = minOf(byteCount, sizeBytes - bytesRead, (PATTERN.size - offset).toLong()).toInt()
                 sink.write(PATTERN, offset, offset + n)
@@ -244,6 +276,8 @@ private class PatternReadHandle(
 private class SingleEntryStore(
     private val handle: CacheReadHandle,
 ) : CacheStore {
+    val deleted = CopyOnWriteArrayList<String>()
+
     override suspend fun get(key: CacheKey): CacheReadHandle = handle
 
     override suspend fun put(
@@ -254,7 +288,10 @@ private class SingleEntryStore(
 
     override suspend fun has(key: CacheKey) = true
 
-    override suspend fun delete(key: CacheKey) = false
+    override suspend fun delete(key: CacheKey): Boolean {
+        deleted += key.value
+        return true
+    }
 
     override suspend fun stats(): CacheStats = CacheStats.EMPTY
 }
