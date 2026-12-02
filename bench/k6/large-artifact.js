@@ -26,8 +26,7 @@ export default function () {
     check(res, { 'PUT 200': (r) => r.status === 200 });
 
     // responseType 'none' discards the body so k6 itself does not hold 500 MiB.
-    const getHeaders = auth ? { Authorization: auth } : {};
-    const get = http.get(`${silo.baseUrl}/cache/${k}`, { headers: getHeaders, responseType: 'none' });
+    const get = http.get(`${silo.baseUrl}/cache/${k}`, { headers, responseType: 'none' });
     check(get, {
         'GET 200': (r) => r.status === 200,
         'GET full length': (r) => r.headers['Content-Length'] === String(PAYLOAD.byteLength),

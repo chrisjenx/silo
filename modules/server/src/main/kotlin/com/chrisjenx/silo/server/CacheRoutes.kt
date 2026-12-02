@@ -39,11 +39,11 @@ import io.ktor.server.routing.head
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.utils.io.jvm.javaio.toInputStream
-import io.ktor.utils.io.writeFully
+import io.ktor.utils.io.writeBuffer
 import kotlinx.io.asSource
 import kotlinx.io.buffered
 
-private const val GET_CHUNK_BYTES = 64 * 1024
+private const val GET_CHUNK_BYTES = 64L * 1024
 
 /**
  * Mounts the Gradle build-cache protocol routes under `/cache/{key}`.
@@ -87,12 +87,13 @@ private suspend fun ApplicationCall.handleGet(
             contentLength = handle.sizeBytes,
         ) {
             handle.use {
-                val input = it.body.buffered()
-                val chunk = ByteArray(GET_CHUNK_BYTES)
-                while (true) {
-                    val n = input.readAtMostTo(chunk)
-                    if (n == -1) break
-                    writeFully(chunk, 0, n)
+                // Bounded writeBuffer calls flush (and suspend on backpressure) per chunk.
+                // A short source throws EOFException rather than sending a truncated body.
+                var remaining = handle.sizeBytes
+                while (remaining > 0) {
+                    val n = minOf(remaining, GET_CHUNK_BYTES)
+                    writeBuffer(handle.body, n)
+                    remaining -= n
                 }
             }
         }
