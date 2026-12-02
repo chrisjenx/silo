@@ -139,7 +139,7 @@ class CacheGetSpec : BehaviorSpec({
                 // any byte leaves, independently of the Int overflow the 3 GiB case below hits.
                 val handle = PatternReadHandle(256L * 1024 * 1024)
                 fetchFirstMiBThenDisconnect(handle)
-                handle.bytesRead shouldBeLessThan handle.sizeBytes / 2
+                handle.bytesRead shouldBeLessThan MAX_READ_AHEAD_BYTES
             }
         }
     }
@@ -149,7 +149,7 @@ class CacheGetSpec : BehaviorSpec({
             then("the body streams with a 64-bit Content-Length and the read handle is closed") {
                 val handle = PatternReadHandle(3L * 1024 * 1024 * 1024)
                 fetchFirstMiBThenDisconnect(handle)
-                handle.bytesRead shouldBeLessThan handle.sizeBytes / 2
+                handle.bytesRead shouldBeLessThan MAX_READ_AHEAD_BYTES
             }
         }
     }
@@ -202,6 +202,9 @@ private suspend fun fetchFirstMiBThenDisconnect(handle: PatternReadHandle) {
     }
     unhandled.map { it::class.qualifiedName } shouldBe emptyList()
 }
+
+/** Observed read-ahead before a hang-up is 3-4 MiB (Netty + ~1 MiB channel buffer); 32 MiB is headroom, not slack for buffering. */
+private const val MAX_READ_AHEAD_BYTES = 32L * 1024 * 1024
 
 private const val PATTERN_PERIOD = 251
 private val PATTERN = ByteArray(PATTERN_PERIOD * 64) { (it % PATTERN_PERIOD).toByte() }
