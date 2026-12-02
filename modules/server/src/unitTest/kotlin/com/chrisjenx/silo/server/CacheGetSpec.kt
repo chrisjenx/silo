@@ -39,8 +39,10 @@ import io.ktor.client.statement.bodyAsBytes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
@@ -51,6 +53,7 @@ import kotlinx.io.write
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 
@@ -152,8 +155,13 @@ class CacheGetSpec : BehaviorSpec({
     }
 })
 
-/** Serves [handle] from a real Netty server, reads its first MiB over a socket, disconnects, and waits for close. */
+/**
+ * Serves [handle] from a real Netty server, reads its first MiB over a socket, disconnects, and waits
+ * for close. A client hanging up is routine (a cancelled build), so it must not reach the app's
+ * StatusPages catch-all, which logs at ERROR with the full key.
+ */
 private suspend fun fetchFirstMiBThenDisconnect(handle: PatternReadHandle) {
+    val unhandled = ConcurrentLinkedQueue<Throwable>()
     val auth =
         AuthSettings(
             anonymousRead = true,
@@ -163,6 +171,7 @@ private suspend fun fetchFirstMiBThenDisconnect(handle: PatternReadHandle) {
     val server =
         embeddedServer(Netty, port = 0, host = "127.0.0.1") {
             installSiloAuth(auth)
+            install(StatusPages) { exception<Throwable> { _, cause -> unhandled += cause } }
             routing {
                 cacheRoutes(
                     store = SingleEntryStore(handle),
@@ -177,6 +186,8 @@ private suspend fun fetchFirstMiBThenDisconnect(handle: PatternReadHandle) {
         val conn =
             URI("http://127.0.0.1:$port/cache/${TestKeys.valid(seed = 3)}").toURL().openConnection()
                 as HttpURLConnection
+        conn.connectTimeout = 10_000
+        conn.readTimeout = 10_000
         try {
             conn.responseCode shouldBe HttpStatusCode.OK.value
             conn.getHeaderField(HttpHeaders.ContentLength) shouldBe handle.sizeBytes.toString()
@@ -189,6 +200,7 @@ private suspend fun fetchFirstMiBThenDisconnect(handle: PatternReadHandle) {
     } finally {
         server.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
     }
+    unhandled.map { it::class.qualifiedName } shouldBe emptyList()
 }
 
 private const val PATTERN_PERIOD = 251

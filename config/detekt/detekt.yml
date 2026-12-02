@@ -54,6 +54,8 @@ style:
         value: 'kotlinx.io.readByteArray'
       - reason: 'Buffers the whole response body in heap. Stream cache bodies with respondBytesWriter + bounded chunks (see #163).'
         value: 'io.ktor.server.response.respondBytes'
+      - reason: 'With a contentLength, copies the whole source into the channel write buffer before flushing (Ktor 3.6). Use respondBytesWriter + bounded writeBuffer.'
+        value: 'io.ktor.server.response.respondSource'
     excludes:
       - '**/unitTest/**'
       - '**/integrationTest/**'

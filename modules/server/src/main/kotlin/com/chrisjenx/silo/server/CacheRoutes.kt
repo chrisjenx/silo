@@ -38,12 +38,15 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.head
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
+import io.ktor.utils.io.ClosedByteChannelException
 import io.ktor.utils.io.jvm.javaio.toInputStream
 import io.ktor.utils.io.writeBuffer
 import kotlinx.io.asSource
 import kotlinx.io.buffered
+import org.slf4j.LoggerFactory
 
 private const val GET_CHUNK_BYTES = 64L * 1024
+private val log = LoggerFactory.getLogger("com.chrisjenx.silo.server.CacheRoutes")
 
 /**
  * Mounts the Gradle build-cache protocol routes under `/cache/{key}`.
@@ -76,7 +79,8 @@ private suspend fun ApplicationCall.handleGet(
     val key = parsedKey() ?: return respond(HttpStatusCode.BadRequest)
     val handle = store.get(key) ?: return respond(HttpStatusCode.NotFound)
     // Not respondSource: with a contentLength it copies the whole source into the
-    // channel's write buffer before flushing. Chunked writeFully keeps backpressure.
+    // channel's write buffer before flushing. Bounded writeBuffer calls suspend once the
+    // channel holds ~1 MiB (CHANNEL_MAX_SIZE), so heap per GET stays bounded.
     // The producer owns the handle because some engines run it after respond
     // returns; the finally covers respond failing before the producer ran.
     var responded = false
@@ -87,13 +91,18 @@ private suspend fun ApplicationCall.handleGet(
             contentLength = handle.sizeBytes,
         ) {
             handle.use {
-                // Bounded writeBuffer calls flush (and suspend on backpressure) per chunk.
-                // A short source throws EOFException rather than sending a truncated body.
-                var remaining = handle.sizeBytes
-                while (remaining > 0) {
-                    val n = minOf(remaining, GET_CHUNK_BYTES)
-                    writeBuffer(handle.body, n)
-                    remaining -= n
+                try {
+                    // A short source throws EOFException rather than sending a truncated body.
+                    var remaining = handle.sizeBytes
+                    while (remaining > 0) {
+                        val n = minOf(remaining, GET_CHUNK_BYTES)
+                        writeBuffer(handle.body, n)
+                        remaining -= n
+                    }
+                } catch (_: ClosedByteChannelException) {
+                    // Client hung up mid-download (cancelled build, killed agent): routine,
+                    // so keep it out of the ERROR-level StatusPages catch-all.
+                    log.debug("GET aborted by client: key={} outcome=client_abort", key.short)
                 }
             }
         }
