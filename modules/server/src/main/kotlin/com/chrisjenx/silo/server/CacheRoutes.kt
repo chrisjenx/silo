@@ -32,16 +32,18 @@ import io.ktor.server.auth.principal
 import io.ktor.server.request.contentLength
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.respond
-import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.head
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.utils.io.jvm.javaio.toInputStream
+import io.ktor.utils.io.writeFully
 import kotlinx.io.asSource
 import kotlinx.io.buffered
-import kotlinx.io.readByteArray
+
+private const val GET_CHUNK_BYTES = 64 * 1024
 
 /**
  * Mounts the Gradle build-cache protocol routes under `/cache/{key}`.
@@ -73,17 +75,30 @@ private suspend fun ApplicationCall.handleGet(
     if (!authorize(Role.READ, allowAnonymous = auth.anonymousRead)) return
     val key = parsedKey() ?: return respond(HttpStatusCode.BadRequest)
     val handle = store.get(key) ?: return respond(HttpStatusCode.NotFound)
+    // Not respondSource: with a contentLength it copies the whole source into the
+    // channel's write buffer before flushing. Chunked writeFully keeps backpressure.
+    // The producer owns the handle because some engines run it after respond
+    // returns; the finally covers respond failing before the producer ran.
+    var responded = false
     try {
-        val size = handle.sizeBytes
-        val source = handle.body.buffered()
-        val bodyBytes = source.readByteArray(size.toInt())
-        respondBytes(
-            bytes = bodyBytes,
+        respondBytesWriter(
             contentType = ContentType.parse(ContentTypes.CACHE_BODY),
             status = HttpStatusCode.OK,
-        )
+            contentLength = handle.sizeBytes,
+        ) {
+            handle.use {
+                val input = it.body.buffered()
+                val chunk = ByteArray(GET_CHUNK_BYTES)
+                while (true) {
+                    val n = input.readAtMostTo(chunk)
+                    if (n == -1) break
+                    writeFully(chunk, 0, n)
+                }
+            }
+        }
+        responded = true
     } finally {
-        handle.close()
+        if (!responded) handle.close()
     }
 }
 
