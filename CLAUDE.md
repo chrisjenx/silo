@@ -151,7 +151,7 @@ Once `:server` and friends exist:
 ./gradlew :<module>:ktlintFormat                # auto-fix layout; spotlessApply ONLY stamps the license header, not ktlint
 ./gradlew :server-update:shadowJar             # FULL fat jar (release/standalone) -> modules/server-update/build/libs/silo-*-all.jar
 ./gradlew :server:shadowJar                     # SLIM fat jar (Docker, no updater) -> modules/server/build/libs/silo-*-slim.jar
-./gradlew ktlintCheck detekt                    # lint (or just :<module>:check)
+./gradlew ktlintCheck detekt detektMain         # lint (or just :<module>:check); detektMain = type-resolved rules (ForbiddenMethodCall)
 ./gradlew koverHtmlReport                       # coverage
 ./gradlew :bench:benchmark                      # JMH micro-benchmarks
 k6 run bench/k6/smoke.js                        # local load smoke
