@@ -49,6 +49,7 @@ import kotlinx.io.buffered
 import kotlinx.io.readTo
 import org.slf4j.LoggerFactory
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val GET_CHUNK_BYTES = 64L * 1024
 
@@ -90,8 +91,12 @@ private suspend fun ApplicationCall.handleGet(
     // Not respondSource: with a contentLength it copies the whole source into the
     // channel's write buffer before flushing. Bounded writeBuffer calls suspend once the
     // channel holds ~1 MiB (CHANNEL_MAX_SIZE), so heap per GET stays bounded.
-    // The producer owns the handle because some engines run it after respond
-    // returns; the finally covers respond failing before the producer ran.
+    // The producer owns the handle because some engines (the test host) run it after the
+    // handler's coroutine has completed, so call-completion hooks would close it too early.
+    // The finally covers respond failing before the producer ran; closeOnce stops the
+    // producer and the finally from both closing when the producer itself failed.
+    val closed = AtomicBoolean(false)
+    val closeOnce = { if (closed.compareAndSet(false, true)) handle.close() }
     var responded = false
     try {
         respondBytesWriter(
@@ -99,11 +104,15 @@ private suspend fun ApplicationCall.handleGet(
             status = HttpStatusCode.OK,
             contentLength = handle.sizeBytes,
         ) {
-            handle.use { streamEntry(store, key, it) }
+            try {
+                streamEntry(store, key, handle)
+            } finally {
+                closeOnce()
+            }
         }
         responded = true
     } finally {
-        if (!responded) handle.close()
+        if (!responded) closeOnce()
     }
 }
 

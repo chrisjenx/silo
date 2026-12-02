@@ -56,6 +56,7 @@ import java.net.URI
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 
@@ -168,6 +169,7 @@ class CacheGetSpec : BehaviorSpec({
                     (received.getOrNull() ?: 0L) shouldBeLessThan handle.sizeBytes
                 }
                 withTimeout(30.seconds) { handle.closed.await() }
+                handle.closeCount.get() shouldBe 1
                 store.deleted shouldBe listOf(TestKeys.valid(seed = 3))
             }
         }
@@ -183,6 +185,7 @@ private suspend fun fetchFirstMiBThenDisconnect(handle: PatternReadHandle) {
         head.contentEquals(ByteArray(head.size) { PATTERN[it % PATTERN_PERIOD] }) shouldBe true
     }
     withTimeout(30.seconds) { handle.closed.await() }
+    handle.closeCount.get() shouldBe 1
 }
 
 /**
@@ -268,7 +271,10 @@ private class PatternReadHandle(
             override fun close() = Unit
         }
 
+    val closeCount = AtomicInteger()
+
     override fun close() {
+        closeCount.incrementAndGet()
         closed.complete(Unit)
     }
 }
