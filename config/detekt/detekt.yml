@@ -47,6 +47,19 @@ style:
       - '**/integrationTest/**'
       - '**/test/**'
       - '**/buildSrc/**'
+  ForbiddenImport:
+    active: true
+    imports:
+      - reason: 'Reads a whole body into heap (OOM and Int overflow on large cache entries, see #163). Stream in bounded chunks instead.'
+        value: 'kotlinx.io.readByteArray'
+      - reason: 'Buffers the whole response body in heap. Stream cache bodies with respondBytesWriter + bounded chunks (see #163).'
+        value: 'io.ktor.server.response.respondBytes'
+    excludes:
+      - '**/unitTest/**'
+      - '**/integrationTest/**'
+      - '**/test/**'
+      - '**/test-fixtures/**'
+      - '**/bench/**'
   MaxLineLength:
     active: false
 

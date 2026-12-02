@@ -145,52 +145,77 @@ class CacheGetSpec : BehaviorSpec({
         }
     }
 
+    given("an entry smaller than Int.MAX_VALUE but far larger than the I/O buffers") {
+        `when`("a client has read only the first MiB") {
+            then("the server has not drained the source, so the body is streamed rather than buffered") {
+                // Guards the bug fixed in #164 independently of the Int overflow: a route that
+                // reads the whole entry before responding drains the source before any byte leaves.
+                val size = 256L * 1024 * 1024
+                fetchFirstMiBThenDisconnect(PatternReadHandle(size)) { handle ->
+                    handle.source.bytesRead shouldBeLessThan size / 2
+                }
+            }
+        }
+    }
+
     given("an entry larger than Int.MAX_VALUE bytes") {
         `when`("a client reads the first MiB and disconnects") {
             then("the body streams without being buffered and the read handle is closed") {
                 val size = 3L * 1024 * 1024 * 1024
                 val handle = PatternReadHandle(size)
-                val auth =
-                    AuthSettings(
-                        anonymousRead = true,
-                        users = UserStore(emptyList()),
-                        verifier = PasswordVerifier(),
-                    )
-                // Real Netty + real socket: the test engine does not model a client hanging up.
-                val server =
-                    embeddedServer(Netty, port = 0, host = "127.0.0.1") {
-                        installSiloAuth(auth)
-                        routing {
-                            cacheRoutes(
-                                store = SingleEntryStore(handle),
-                                auth = auth,
-                                maxEntryBytes = Long.MAX_VALUE,
-                                spaceGuard = ReservedSpaceGuard(UnlimitedFreeSpace, 0, 0),
-                            )
-                        }
-                    }.start(wait = false)
-                try {
-                    val port = server.engine.resolvedConnectors().first().port
-                    val conn =
-                        URI("http://127.0.0.1:$port/cache/${TestKeys.valid(seed = 3)}").toURL().openConnection()
-                            as HttpURLConnection
-                    try {
-                        conn.responseCode shouldBe HttpStatusCode.OK.value
-                        conn.getHeaderField(HttpHeaders.ContentLength) shouldBe size.toString()
-                        val head = conn.inputStream.readNBytes(1024 * 1024)
-                        head.indices.all { head[it] == patternByte(it.toLong()) } shouldBe true
-                    } finally {
-                        conn.disconnect()
-                    }
-                    withTimeout(30.seconds) { handle.closed.await() }
-                    handle.source.bytesRead shouldBeLessThan size
-                } finally {
-                    server.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
-                }
+                fetchFirstMiBThenDisconnect(handle)
+                handle.source.bytesRead shouldBeLessThan size
             }
         }
     }
 })
+
+/**
+ * Serves [handle] from a real Netty server (the test engine does not model a client hanging up),
+ * reads the first MiB over a socket, runs [whileConnected] before disconnecting, then waits for
+ * the route to close the handle.
+ */
+private suspend fun fetchFirstMiBThenDisconnect(
+    handle: PatternReadHandle,
+    whileConnected: (PatternReadHandle) -> Unit = {},
+) {
+    val auth =
+        AuthSettings(
+            anonymousRead = true,
+            users = UserStore(emptyList()),
+            verifier = PasswordVerifier(),
+        )
+    val server =
+        embeddedServer(Netty, port = 0, host = "127.0.0.1") {
+            installSiloAuth(auth)
+            routing {
+                cacheRoutes(
+                    store = SingleEntryStore(handle),
+                    auth = auth,
+                    maxEntryBytes = Long.MAX_VALUE,
+                    spaceGuard = ReservedSpaceGuard(UnlimitedFreeSpace, 0, 0),
+                )
+            }
+        }.start(wait = false)
+    try {
+        val port = server.engine.resolvedConnectors().first().port
+        val conn =
+            URI("http://127.0.0.1:$port/cache/${TestKeys.valid(seed = 3)}").toURL().openConnection()
+                as HttpURLConnection
+        try {
+            conn.responseCode shouldBe HttpStatusCode.OK.value
+            conn.getHeaderField(HttpHeaders.ContentLength) shouldBe handle.sizeBytes.toString()
+            val head = conn.inputStream.readNBytes(1024 * 1024)
+            head.indices.all { head[it] == patternByte(it.toLong()) } shouldBe true
+            whileConnected(handle)
+        } finally {
+            conn.disconnect()
+        }
+        withTimeout(30.seconds) { handle.closed.await() }
+    } finally {
+        server.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
+    }
+}
 
 private fun patternByte(offset: Long): Byte = (offset % 251).toByte()
 
