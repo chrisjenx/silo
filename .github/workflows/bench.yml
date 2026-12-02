@@ -120,3 +120,8 @@ jobs:
         run: |
           echo "::error::k6 latency regressed >10% vs main on the same runner (see the PR comment)."
           exit 1
+
+      # Pass/fail, PR jar only: 500 MiB PUT+GET under -Xmx256m. Catches any path that
+      # buffers a whole body in heap (#163), which the latency gate above cannot see.
+      - name: Large-artifact memory gate
+        run: bash bench/run-large-artifact.sh /tmp/current.jar 5
