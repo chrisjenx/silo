@@ -43,12 +43,15 @@ import kotlinx.io.Buffer
 import kotlinx.io.RawSource
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.Timer
+import kotlin.concurrent.timerTask
 import kotlin.time.Duration.Companion.seconds
 
 private const val USER = "writer"
 private const val PASSWORD = "letmein"
 private const val BODY_BYTES = 256L * 1024 * 1024
 private const val SENT_BEFORE_CHECK = 1024 * 1024
+private const val WATCHDOG_MILLIS = 20_000L
 
 /**
  * PUT bodies must reach the store as they arrive (CLAUDE.md: never receive<ByteArray>). A route
@@ -91,6 +94,9 @@ class CachePutStreamingSpec : BehaviorSpec({
                     conn.setFixedLengthStreamingMode(BODY_BYTES)
                     val token = "$USER:$PASSWORD".toByteArray(Charsets.UTF_8).encodeBase64()
                     conn.setRequestProperty(HttpHeaders.Authorization, "Basic $token")
+                    // A blocking socket write ignores coroutine timeouts; if the server stops reading,
+                    // only closing the socket from another thread unblocks it. Fail, don't hang CI.
+                    val watchdog = Timer(true).apply { schedule(timerTask { conn.disconnect() }, WATCHDOG_MILLIS) }
                     try {
                         conn.outputStream.apply {
                             write(ByteArray(SENT_BEFORE_CHECK))
@@ -98,6 +104,7 @@ class CachePutStreamingSpec : BehaviorSpec({
                         }
                         withTimeout(10.seconds) { store.firstBytes.await() }
                     } finally {
+                        watchdog.cancel()
                         conn.disconnect()
                     }
                     store.bytesRead shouldBeLessThan BODY_BYTES
