@@ -31,6 +31,7 @@ import com.chrisjenx.silo.storage.fs.ReservedSpaceGuard
 import com.chrisjenx.silo.storage.fs.UnlimitedFreeSpace
 import com.chrisjenx.silo.testing.TestKeys
 import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.matchers.longs.shouldBeGreaterThan
 import io.kotest.matchers.longs.shouldBeLessThan
 import io.ktor.http.HttpHeaders
 import io.ktor.server.engine.embeddedServer
@@ -107,6 +108,7 @@ class CachePutStreamingSpec : BehaviorSpec({
                         watchdog.cancel()
                         conn.disconnect()
                     }
+                    store.bytesRead shouldBeGreaterThan 0L
                     store.bytesRead shouldBeLessThan BODY_BYTES
                 } finally {
                     server.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
@@ -116,30 +118,24 @@ class CachePutStreamingSpec : BehaviorSpec({
     }
 })
 
-/** Signals as soon as the route hands it any body bytes, then drains until the client goes away. */
+/**
+ * Signals as soon as the route hands it any body bytes, then returns without reading the rest.
+ * Draining the remainder would park a blocking socket read that server shutdown cannot cancel
+ * once the client disconnects (it hung the Linux CI runners).
+ */
 private class FirstBytesStore : CacheStore {
     val firstBytes = CompletableDeferred<Unit>()
 
     @Volatile var bytesRead = 0L
 
-    @Suppress("TooGenericExceptionCaught") // the client disconnects mid-body by design
     override suspend fun put(
         key: CacheKey,
         size: Long,
         body: RawSource,
     ): PutOutcome {
-        val sink = Buffer()
-        try {
-            while (true) {
-                val n = body.readAtMostTo(sink, 64L * 1024)
-                if (n == -1L) break
-                bytesRead += n
-                sink.clear()
-                firstBytes.complete(Unit)
-            }
-        } catch (_: Exception) {
-            // Client hung up; the bytes read so far are what the assertion is about.
-        }
+        val n = body.readAtMostTo(Buffer(), 64L * 1024)
+        if (n > 0) bytesRead += n
+        firstBytes.complete(Unit)
         return PutOutcome.Stored(bytesRead)
     }
 
