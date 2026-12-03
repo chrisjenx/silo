@@ -15,6 +15,10 @@
  */
 package com.chrisjenx.silo.server
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.chrisjenx.silo.metadata.sqlite.SqliteMetadataIndex
 import com.chrisjenx.silo.protocol.CacheKey
 import com.chrisjenx.silo.protocol.ContentTypes
@@ -50,11 +54,12 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.io.Buffer
 import kotlinx.io.RawSource
 import kotlinx.io.write
+import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.Socket
 import java.net.URI
 import java.nio.file.Path
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
@@ -174,6 +179,28 @@ class CacheGetSpec : BehaviorSpec({
             }
         }
     }
+
+    given("a client that hangs up before the route starts responding") {
+        `when`("the route then responds on the dead connection") {
+            then("the read handle is still closed exactly once") {
+                val handle = PatternReadHandle(64L * 1024 * 1024)
+                val gate = CompletableDeferred<Unit>()
+                val store = SingleEntryStore(handle, beforeGet = gate)
+                withSocketServer(store) { port ->
+                    Socket("127.0.0.1", port).use { socket ->
+                        socket.getOutputStream().write(
+                            "GET /cache/${TestKeys.valid(seed = 3)} HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray(),
+                        )
+                        withTimeout(10.seconds) { store.getCalled.await() }
+                    }
+                    // The connection is gone before respondBytesWriter runs; the handle must not leak.
+                    gate.complete(Unit)
+                    withTimeout(10.seconds) { handle.closed.await() }
+                }
+                handle.closeCount.get() shouldBe 1
+            }
+        }
+    }
 })
 
 /** Reads the first MiB of [handle] over a socket, disconnects, and waits for the route to close it. */
@@ -189,15 +216,37 @@ private suspend fun fetchFirstMiBThenDisconnect(handle: PatternReadHandle) {
 }
 
 /**
- * Runs the cache routes on a real Netty server, opens a GET to [store]'s entry and hands the
- * connection to [client], then disconnects. Asserts nothing reached the StatusPages catch-all:
- * client hang-ups and storage failures mid-stream are handled in the route, not as ERROR 500s.
+ * Opens a GET to [store]'s entry on a real Netty server and hands the connection to [client],
+ * then disconnects.
  */
 private suspend fun serveOverSocket(
     store: SingleEntryStore,
     client: (HttpURLConnection) -> Unit,
+) = withSocketServer(store) { port ->
+    val conn =
+        URI("http://127.0.0.1:$port/cache/${TestKeys.valid(seed = 3)}").toURL().openConnection()
+            as HttpURLConnection
+    conn.connectTimeout = 10_000
+    conn.readTimeout = 10_000
+    try {
+        client(conn)
+    } finally {
+        conn.disconnect()
+    }
+}
+
+/**
+ * Runs the cache routes for [store] on a real Netty server with the production error handler and
+ * hands [block] its port. Asserts the handler logged nothing at WARN or above: client hang-ups
+ * (before or mid-response) are routine, and mid-stream storage failures are handled in the route.
+ */
+private suspend fun withSocketServer(
+    store: SingleEntryStore,
+    block: suspend (port: Int) -> Unit,
 ) {
-    val unhandled = ConcurrentLinkedQueue<Throwable>()
+    val errorsLogger = LoggerFactory.getLogger(ERRORS_LOGGER) as Logger
+    val errors = ListAppender<ILoggingEvent>().apply { start() }
+    errorsLogger.addAppender(errors)
     val auth =
         AuthSettings(
             anonymousRead = true,
@@ -207,7 +256,7 @@ private suspend fun serveOverSocket(
     val server =
         embeddedServer(Netty, port = 0, host = "127.0.0.1") {
             installSiloAuth(auth)
-            install(StatusPages) { exception<Throwable> { _, cause -> unhandled += cause } }
+            install(StatusPages) { siloExceptionHandling() }
             routing {
                 cacheRoutes(
                     store = store,
@@ -218,21 +267,12 @@ private suspend fun serveOverSocket(
             }
         }.start(wait = false)
     try {
-        val port = server.engine.resolvedConnectors().first().port
-        val conn =
-            URI("http://127.0.0.1:$port/cache/${TestKeys.valid(seed = 3)}").toURL().openConnection()
-                as HttpURLConnection
-        conn.connectTimeout = 10_000
-        conn.readTimeout = 10_000
-        try {
-            client(conn)
-        } finally {
-            conn.disconnect()
-        }
+        block(server.engine.resolvedConnectors().first().port)
     } finally {
         server.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
+        errorsLogger.detachAppender(errors)
     }
-    unhandled.map { it::class.qualifiedName } shouldBe emptyList()
+    errors.list.filter { it.level.isGreaterOrEqual(Level.WARN) }.map { it.formattedMessage } shouldBe emptyList()
 }
 
 /** Observed read-ahead before a hang-up is 3-4 MiB (Netty + ~1 MiB channel buffer); 32 MiB is headroom, not slack for buffering. */
@@ -281,10 +321,16 @@ private class PatternReadHandle(
 
 private class SingleEntryStore(
     private val handle: CacheReadHandle,
+    private val beforeGet: CompletableDeferred<Unit>? = null,
 ) : CacheStore {
     val deleted = CopyOnWriteArrayList<String>()
+    val getCalled = CompletableDeferred<Unit>()
 
-    override suspend fun get(key: CacheKey): CacheReadHandle = handle
+    override suspend fun get(key: CacheKey): CacheReadHandle {
+        getCalled.complete(Unit)
+        beforeGet?.await()
+        return handle
+    }
 
     override suspend fun put(
         key: CacheKey,

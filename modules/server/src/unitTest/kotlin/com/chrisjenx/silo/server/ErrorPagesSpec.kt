@@ -50,6 +50,16 @@ class ErrorPagesSpec : BehaviorSpec({
             }
         }
 
+        `when`("the call is cancelled because the client hung up before the response") {
+            then("nothing is logged above DEBUG") {
+                val events =
+                    captureErrorLogs {
+                        throw java.util.concurrent.CancellationException("client disconnected")
+                    }
+                events.filter { it.level.isGreaterOrEqual(Level.INFO) }.shouldBeEmpty()
+            }
+        }
+
         `when`("a handler on /cache/{key} fails unexpectedly") {
             then("it responds 500 and logs ERROR with only the 12-char key prefix") {
                 val events = captureErrorLogs(expectStatus = HttpStatusCode.InternalServerError) { error("boom") }

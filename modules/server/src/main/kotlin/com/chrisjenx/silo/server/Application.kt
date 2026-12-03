@@ -55,6 +55,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ClosedByteChannelException
+import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import org.slf4j.event.Level
 import java.nio.file.Files
@@ -256,8 +257,10 @@ fun StatusPagesConfig.siloExceptionHandling() {
     exception<Throwable> { call, cause ->
         val log = LoggerFactory.getLogger(ERRORS_LOGGER)
         val path = call.request.path().replace(CACHE_KEY_IN_PATH, "$1")
-        if (cause is ClosedByteChannelException) {
-            log.debug("client closed connection on {}", path)
+        // Mid-body hang-up surfaces as ClosedByteChannelException; a hang-up before the response
+        // cancels the call (CancellationException). Both are routine, not server errors.
+        if (cause is ClosedByteChannelException || cause is CancellationException) {
+            log.debug("client closed connection on {} ({})", path, cause::class.simpleName)
             return@exception
         }
         log.error("unhandled error on $path", cause)
