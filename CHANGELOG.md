@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.2](https://github.com/chrisjenx/silo/compare/v0.2.1...v0.2.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* **build:** stamp the real release version into jars; auto-merge Dependabot patches ([#160](https://github.com/chrisjenx/silo/issues/160)) ([9414774](https://github.com/chrisjenx/silo/commit/9414774ee75dcd73fb2d2ce154946a544ea7e343))
+* **ci:** let release-please read its config file so extra-files bump the jar version ([#162](https://github.com/chrisjenx/silo/issues/162)) ([59581c6](https://github.com/chrisjenx/silo/commit/59581c6a5ae94669411b5f373fe1dbde33f81f9c))
+* **server:** harden cache streaming and enforce type-resolved detekt ([#168](https://github.com/chrisjenx/silo/issues/168)) ([f446ae0](https://github.com/chrisjenx/silo/commit/f446ae0986eb81cd37da4ba8bdfaa97088edeaad))
+* **server:** stream GET /cache body and quiet client-abort logs ([#165](https://github.com/chrisjenx/silo/issues/165)) ([124675d](https://github.com/chrisjenx/silo/commit/124675d89c3d75e4d3365837f094f362336644c3)), closes [#163](https://github.com/chrisjenx/silo/issues/163)
+
 ## [0.2.1](https://github.com/chrisjenx/silo/compare/v0.2.0...v0.2.1) (2026-11-30)
 
 
