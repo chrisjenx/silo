@@ -54,6 +54,12 @@ tasks.withType<io.gitlab.arturbosch.detekt.DetektCreateBaselineTask>().configure
     jvmTarget = "21"
 }
 
+// Plain `detekt` has no type resolution, so ForbiddenMethodCall (runBlocking, Thread.sleep,
+// whole-body reads) silently matches nothing there. detektMain runs with the classpath.
+tasks.named("check") {
+    dependsOn("detektMain")
+}
+
 spotless {
     val licenseHeader = rootProject.file("config/license/HEADER.kt").readText()
     kotlin {

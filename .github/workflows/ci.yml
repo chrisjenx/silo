@@ -23,6 +23,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
+    # Hung tests or downloads fail fast instead of waiting out the 6 h default.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -101,6 +103,7 @@ jobs:
   docker:
     name: docker build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -126,6 +129,7 @@ jobs:
   smoke:
     name: k6 smoke
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -199,6 +203,7 @@ jobs:
   gradle-cache-e2e:
     name: gradle cache e2e
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -258,6 +263,7 @@ jobs:
   markdown:
     name: docs lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -271,6 +277,7 @@ jobs:
   link-check:
     name: link check (docs)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: lycheeverse/lychee-action@v2
