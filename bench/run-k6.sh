@@ -55,6 +55,13 @@ for _ in $(seq 1 30); do
 done
 curl -fsS http://127.0.0.1:8080/health
 
+# Warm the JVM up unmeasured: a cold server cannot sustain the fixed arrival rate.
+k6 run --no-thresholds \
+  -e BASE_URL=http://127.0.0.1:8080 \
+  -e AUTH='ci:silo-ci-secret' \
+  -e DURATION=20s \
+  bench/k6/mixed.js >/dev/null
+
 for i in 1 2 3; do
   k6 run --summary-export="$DATA/run${i}.json" \
     -e BASE_URL=http://127.0.0.1:8080 \
