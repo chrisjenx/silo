@@ -18,21 +18,44 @@ package com.chrisjenx.silo.server
 import com.chrisjenx.silo.metadata.sqlite.SqliteMetadataIndex
 import com.chrisjenx.silo.protocol.CacheKey
 import com.chrisjenx.silo.protocol.ContentTypes
+import com.chrisjenx.silo.server.auth.AuthSettings
+import com.chrisjenx.silo.server.auth.PasswordVerifier
+import com.chrisjenx.silo.server.auth.UserStore
+import com.chrisjenx.silo.server.auth.installSiloAuth
+import com.chrisjenx.silo.storage.CacheReadHandle
+import com.chrisjenx.silo.storage.CacheStats
+import com.chrisjenx.silo.storage.CacheStore
+import com.chrisjenx.silo.storage.PutOutcome
 import com.chrisjenx.silo.storage.fs.FileSystemCacheStore
+import com.chrisjenx.silo.storage.fs.ReservedSpaceGuard
+import com.chrisjenx.silo.storage.fs.UnlimitedFreeSpace
 import com.chrisjenx.silo.testing.TestKeys
 import com.chrisjenx.silo.testing.TmpCacheRoot
 import io.kotest.core.spec.style.BehaviorSpec
+import io.kotest.matchers.longs.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.install
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.netty.Netty
+import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
 import kotlinx.io.Buffer
+import kotlinx.io.RawSource
 import kotlinx.io.write
+import java.net.HttpURLConnection
+import java.net.URI
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.seconds
 
 class CacheGetSpec : BehaviorSpec({
 
@@ -53,6 +76,26 @@ class CacheGetSpec : BehaviorSpec({
                         response.headers[HttpHeaders.ContentType] shouldBe
                             ContentType.parse(ContentTypes.CACHE_BODY).toString()
                         response.bodyAsBytes().toList() shouldBe payload.toList()
+                    }
+                    services.metadataIndex.close()
+                }
+            }
+        }
+
+        `when`("a blob larger than the server's I/O buffers is fetched") {
+            then("the full body arrives intact with a matching Content-Length") {
+                TmpCacheRoot.create("silo-get-large-").use { root ->
+                    val services = buildServices(root)
+                    val key = CacheKey.requireValid(TestKeys.valid(seed = 2))
+                    val payload = ByteArray(16 * 1024 * 1024).also { Random(2).nextBytes(it) }
+                    services.cacheStore.put(key, payload.size.toLong(), Buffer().apply { write(payload) })
+
+                    testApplication {
+                        application { installSiloModule(services) }
+                        val response = client.get("/cache/${key.value}")
+                        response.status shouldBe HttpStatusCode.OK
+                        response.headers[HttpHeaders.ContentLength] shouldBe payload.size.toString()
+                        response.bodyAsBytes().contentEquals(payload) shouldBe true
                     }
                     services.metadataIndex.close()
                 }
@@ -87,7 +130,134 @@ class CacheGetSpec : BehaviorSpec({
             }
         }
     }
+
+    // Real Netty + real socket: the test engine does not model a client hanging up.
+    given("an entry smaller than Int.MAX_VALUE but far larger than the I/O buffers") {
+        `when`("a client reads the first MiB and disconnects") {
+            then("the source is not drained, so the body was streamed rather than buffered") {
+                // A route that reads the whole entry before responding drains the source before
+                // any byte leaves, independently of the Int overflow the 3 GiB case below hits.
+                val handle = PatternReadHandle(256L * 1024 * 1024)
+                fetchFirstMiBThenDisconnect(handle)
+                handle.bytesRead shouldBeLessThan MAX_READ_AHEAD_BYTES
+            }
+        }
+    }
+
+    given("an entry larger than Int.MAX_VALUE bytes") {
+        `when`("a client reads the first MiB and disconnects") {
+            then("the body streams with a 64-bit Content-Length and the read handle is closed") {
+                val handle = PatternReadHandle(3L * 1024 * 1024 * 1024)
+                fetchFirstMiBThenDisconnect(handle)
+                handle.bytesRead shouldBeLessThan MAX_READ_AHEAD_BYTES
+            }
+        }
+    }
 })
+
+/**
+ * Serves [handle] from a real Netty server, reads its first MiB over a socket, disconnects, and waits
+ * for close. A client hanging up is routine (a cancelled build), so it must not reach the app's
+ * StatusPages catch-all, which logs at ERROR with the full key.
+ */
+private suspend fun fetchFirstMiBThenDisconnect(handle: PatternReadHandle) {
+    val unhandled = ConcurrentLinkedQueue<Throwable>()
+    val auth =
+        AuthSettings(
+            anonymousRead = true,
+            users = UserStore(emptyList()),
+            verifier = PasswordVerifier(),
+        )
+    val server =
+        embeddedServer(Netty, port = 0, host = "127.0.0.1") {
+            installSiloAuth(auth)
+            install(StatusPages) { exception<Throwable> { _, cause -> unhandled += cause } }
+            routing {
+                cacheRoutes(
+                    store = SingleEntryStore(handle),
+                    auth = auth,
+                    maxEntryBytes = Long.MAX_VALUE,
+                    spaceGuard = ReservedSpaceGuard(UnlimitedFreeSpace, 0, 0),
+                )
+            }
+        }.start(wait = false)
+    try {
+        val port = server.engine.resolvedConnectors().first().port
+        val conn =
+            URI("http://127.0.0.1:$port/cache/${TestKeys.valid(seed = 3)}").toURL().openConnection()
+                as HttpURLConnection
+        conn.connectTimeout = 10_000
+        conn.readTimeout = 10_000
+        try {
+            conn.responseCode shouldBe HttpStatusCode.OK.value
+            conn.getHeaderField(HttpHeaders.ContentLength) shouldBe handle.sizeBytes.toString()
+            val head = conn.inputStream.readNBytes(1024 * 1024)
+            head.contentEquals(ByteArray(head.size) { PATTERN[it % PATTERN_PERIOD] }) shouldBe true
+        } finally {
+            conn.disconnect()
+        }
+        withTimeout(30.seconds) { handle.closed.await() }
+    } finally {
+        server.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
+    }
+    unhandled.map { it::class.qualifiedName } shouldBe emptyList()
+}
+
+/** Observed read-ahead before a hang-up is 3-4 MiB (Netty + ~1 MiB channel buffer); 32 MiB is headroom, not slack for buffering. */
+private const val MAX_READ_AHEAD_BYTES = 32L * 1024 * 1024
+
+private const val PATTERN_PERIOD = 251
+private val PATTERN = ByteArray(PATTERN_PERIOD * 64) { (it % PATTERN_PERIOD).toByte() }
+
+/**
+ * A [CacheReadHandle] whose body lazily generates [sizeBytes] repeating pattern bytes, so tests can
+ * serve multi-GiB entries without disk or heap. Records how far the server read and when it closed.
+ */
+private class PatternReadHandle(
+    override val sizeBytes: Long,
+) : CacheReadHandle {
+    @Volatile var bytesRead = 0L
+    val closed = CompletableDeferred<Unit>()
+    override val contentSha256: ByteArray? = null
+    override val body: RawSource =
+        object : RawSource {
+            override fun readAtMostTo(
+                sink: Buffer,
+                byteCount: Long,
+            ): Long {
+                if (bytesRead >= sizeBytes) return -1
+                val offset = (bytesRead % PATTERN_PERIOD).toInt()
+                val n = minOf(byteCount, sizeBytes - bytesRead, (PATTERN.size - offset).toLong()).toInt()
+                sink.write(PATTERN, offset, offset + n)
+                bytesRead += n
+                return n.toLong()
+            }
+
+            override fun close() = Unit
+        }
+
+    override fun close() {
+        closed.complete(Unit)
+    }
+}
+
+private class SingleEntryStore(
+    private val handle: CacheReadHandle,
+) : CacheStore {
+    override suspend fun get(key: CacheKey): CacheReadHandle = handle
+
+    override suspend fun put(
+        key: CacheKey,
+        size: Long,
+        body: RawSource,
+    ): PutOutcome = error("read-only")
+
+    override suspend fun has(key: CacheKey) = true
+
+    override suspend fun delete(key: CacheKey) = false
+
+    override suspend fun stats(): CacheStats = CacheStats.EMPTY
+}
 
 private fun buildServices(root: Path): SiloServices {
     val config =
