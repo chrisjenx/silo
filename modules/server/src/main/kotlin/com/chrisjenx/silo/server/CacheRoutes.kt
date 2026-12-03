@@ -21,12 +21,14 @@ import com.chrisjenx.silo.server.auth.AuthSettings
 import com.chrisjenx.silo.server.auth.Role
 import com.chrisjenx.silo.server.auth.SiloPrincipal
 import com.chrisjenx.silo.server.auth.authenticateSilo
+import com.chrisjenx.silo.storage.CacheReadHandle
 import com.chrisjenx.silo.storage.CacheStore
 import com.chrisjenx.silo.storage.PutOutcome
 import com.chrisjenx.silo.storage.fs.ReservedSpaceGuard
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.ByteArrayContent
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.principal
 import io.ktor.server.request.contentLength
@@ -43,9 +45,13 @@ import io.ktor.utils.io.jvm.javaio.toInputStream
 import io.ktor.utils.io.writeBuffer
 import kotlinx.io.asSource
 import kotlinx.io.buffered
+import kotlinx.io.readTo
 import org.slf4j.LoggerFactory
 
 private const val GET_CHUNK_BYTES = 64L * 1024
+
+/** Entries up to this size are sent from one array; larger ones stream. Matches Ktor's CHANNEL_MAX_SIZE. */
+private const val SMALL_BODY_BYTES = 1024L * 1024
 private val log = LoggerFactory.getLogger("com.chrisjenx.silo.server.CacheRoutes")
 
 /**
@@ -78,6 +84,7 @@ private suspend fun ApplicationCall.handleGet(
     if (!authorize(Role.READ, allowAnonymous = auth.anonymousRead)) return
     val key = parsedKey() ?: return respond(HttpStatusCode.BadRequest)
     val handle = store.get(key) ?: return respond(HttpStatusCode.NotFound)
+    if (handle.sizeBytes <= SMALL_BODY_BYTES) return respondSmall(handle)
     // Not respondSource: with a contentLength it copies the whole source into the
     // channel's write buffer before flushing. Bounded writeBuffer calls suspend once the
     // channel holds ~1 MiB (CHANNEL_MAX_SIZE), so heap per GET stays bounded.
@@ -110,6 +117,17 @@ private suspend fun ApplicationCall.handleGet(
     } finally {
         if (!responded) handle.close()
     }
+}
+
+/**
+ * Small-entry fast path (most Gradle cache entries). Streaming costs a writer channel and a
+ * dispatcher hop per GET, which showed up as +24% p95 on the 1 MiB bench; one exact-size array
+ * sent as a single response is cheaper and uses no more heap than the ~1 MiB the streaming
+ * channel buffers anyway. Read errors surface before headers, so they stay a plain 500.
+ */
+private suspend fun ApplicationCall.respondSmall(handle: CacheReadHandle) {
+    val bytes = handle.use { ByteArray(it.sizeBytes.toInt()).also { array -> it.body.buffered().readTo(array) } }
+    respond(ByteArrayContent(bytes, ContentType.parse(ContentTypes.CACHE_BODY), HttpStatusCode.OK))
 }
 
 private suspend fun ApplicationCall.handleHead(
