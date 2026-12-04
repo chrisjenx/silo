@@ -161,7 +161,7 @@ class SqliteMetadataIndex private constructor(
             writeLock.withLock { flushBlocking() }
             connection.prepareStatement(SQL_PAGE_KEYS).use { ps ->
                 ps.setInt(1, EntryStatus.COMMITTED.code)
-                ps.setString(2, after ?: "")
+                ps.setString(2, after.orEmpty())
                 ps.setInt(3, limit)
                 ps.executeQuery().use { rs ->
                     val out = mutableListOf<CacheKey>()

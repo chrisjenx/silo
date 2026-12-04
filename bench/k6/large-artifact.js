@@ -9,7 +9,8 @@ const PAYLOAD = bytes(500 * 1024 * 1024).buffer; // 500 MiB
 
 export const options = {
     vus: 1,
-    iterations: 50,
+    // CI (bench/run-large-artifact.sh) runs 5 to fit /dev/shm; locally the default is 50.
+    iterations: Number(__ENV.ITERATIONS || 50),
     thresholds: {
         http_req_failed: ['rate<0.01'],
         http_req_duration: ['p(99)<60000'],

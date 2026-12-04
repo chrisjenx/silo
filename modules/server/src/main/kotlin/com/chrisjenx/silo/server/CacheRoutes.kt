@@ -40,6 +40,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.head
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
+import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.ClosedByteChannelException
 import io.ktor.utils.io.jvm.javaio.toInputStream
 import io.ktor.utils.io.writeBuffer
@@ -47,6 +48,8 @@ import kotlinx.io.asSource
 import kotlinx.io.buffered
 import kotlinx.io.readTo
 import org.slf4j.LoggerFactory
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val GET_CHUNK_BYTES = 64L * 1024
 
@@ -88,8 +91,12 @@ private suspend fun ApplicationCall.handleGet(
     // Not respondSource: with a contentLength it copies the whole source into the
     // channel's write buffer before flushing. Bounded writeBuffer calls suspend once the
     // channel holds ~1 MiB (CHANNEL_MAX_SIZE), so heap per GET stays bounded.
-    // The producer owns the handle because some engines run it after respond
-    // returns; the finally covers respond failing before the producer ran.
+    // The producer owns the handle because some engines (the test host) run it after the
+    // handler's coroutine has completed, so call-completion hooks would close it too early.
+    // The finally covers respond failing before the producer ran; closeOnce stops the
+    // producer and the finally from both closing when the producer itself failed.
+    val closed = AtomicBoolean(false)
+    val closeOnce = { if (closed.compareAndSet(false, true)) handle.close() }
     var responded = false
     try {
         respondBytesWriter(
@@ -97,25 +104,15 @@ private suspend fun ApplicationCall.handleGet(
             status = HttpStatusCode.OK,
             contentLength = handle.sizeBytes,
         ) {
-            handle.use {
-                try {
-                    // A short source throws EOFException rather than sending a truncated body.
-                    var remaining = handle.sizeBytes
-                    while (remaining > 0) {
-                        val n = minOf(remaining, GET_CHUNK_BYTES)
-                        writeBuffer(handle.body, n)
-                        remaining -= n
-                    }
-                } catch (_: ClosedByteChannelException) {
-                    // Client hung up mid-download (cancelled build, killed agent): routine,
-                    // so keep it out of the ERROR-level StatusPages catch-all.
-                    log.debug("GET aborted by client: key={} outcome=client_abort", key.short)
-                }
+            try {
+                streamEntry(store, key, handle)
+            } finally {
+                closeOnce()
             }
         }
         responded = true
     } finally {
-        if (!responded) handle.close()
+        if (!responded) closeOnce()
     }
 }
 
@@ -128,6 +125,35 @@ private suspend fun ApplicationCall.handleGet(
 private suspend fun ApplicationCall.respondSmall(handle: CacheReadHandle) {
     val bytes = handle.use { ByteArray(it.sizeBytes.toInt()).also { array -> it.body.buffered().readTo(array) } }
     respond(ByteArrayContent(bytes, ContentType.parse(ContentTypes.CACHE_BODY), HttpStatusCode.OK))
+}
+
+/**
+ * Copies [handle]'s body into this response channel in bounded chunks. Headers (200 +
+ * Content-Length) are already committed, so failures can't become a status code:
+ * - client hang-up (cancelled build, killed agent) is routine: DEBUG, nothing else;
+ * - a storage read failure (truncated blob, EIO) aborts the connection so the client sees a
+ *   broken transfer, and purges the entry so the next GET is a clean miss (like ENOENT drift).
+ */
+private suspend fun ByteWriteChannel.streamEntry(
+    store: CacheStore,
+    key: CacheKey,
+    handle: CacheReadHandle,
+) {
+    try {
+        // A short source throws EOFException rather than sending a truncated body.
+        var remaining = handle.sizeBytes
+        while (remaining > 0) {
+            val n = minOf(remaining, GET_CHUNK_BYTES)
+            writeBuffer(handle.body, n)
+            remaining -= n
+        }
+    } catch (_: ClosedByteChannelException) {
+        log.debug("GET aborted by client: key={} outcome=client_abort", key.short)
+    } catch (e: IOException) {
+        log.warn("GET storage read failed mid-stream, purging: key={} outcome=read_error", key.short, e)
+        store.delete(key)
+        cancel(e)
+    }
 }
 
 private suspend fun ApplicationCall.handleHead(

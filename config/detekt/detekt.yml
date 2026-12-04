@@ -24,6 +24,18 @@ console-reports:
 potential-bugs:
   UnsafeCallOnNullableType:
     active: true
+  # False positives under type resolution with Kotlin 2.x (detekt 1.23 predates K2):
+  # flags the statement after every `?: return`.
+  UnreachableCode:
+    active: false
+
+coroutines:
+  # False positive under type resolution with Kotlin 2.x: flags funs whose body is withContext { }.
+  RedundantSuspendModifier:
+    active: false
+  # Stores take an injectable dispatcher where tests need one; one-off Dispatchers.IO is house style.
+  InjectDispatcher:
+    active: false
 
 style:
   MagicNumber:
@@ -40,12 +52,22 @@ style:
         value: 'kotlinx.coroutines.runBlocking'
       - reason: 'Thread.sleep blocks the carrier; use kotlinx.coroutines.delay in suspending code'
         value: 'java.lang.Thread.sleep'
+      - reason: 'receive<ByteArray>() buffers the whole request body; stream PUT bodies via receiveChannel() (CLAUDE.md anti-patterns)'
+        value: 'io.ktor.server.request.receive'
+      - reason: 'Reads a whole stream into heap (OOM on large cache entries, see #163). Stream in bounded chunks instead.'
+        value: 'java.io.InputStream.readAllBytes'
+      - reason: 'Reads a whole file into heap (OOM on large cache entries, see #163). Stream in bounded chunks instead.'
+        value: 'java.nio.file.Files.readAllBytes'
+      - reason: 'Reads a whole stream into heap (OOM on large cache entries, see #163). Stream in bounded chunks instead.'
+        value: 'kotlin.io.readBytes'
     excludes:
       - '**/Main.kt'
       - '**/Application.kt'
       - '**/unitTest/**'
       - '**/integrationTest/**'
       - '**/test/**'
+      - '**/test-fixtures/**'
+      - '**/bench/**'
       - '**/buildSrc/**'
   ForbiddenImport:
     active: true
