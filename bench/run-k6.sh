@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Boot a Silo jar, run the mixed k6 workload three times, and write the
-# median-of-3 http_req_duration percentiles (med/p95/p99) to <out-json>.
+# median-of-3 http_req_duration percentiles (med/p95/p99), combined and per
+# op (GET, PUT), to <out-json>.
 #
 # Usage: bench/run-k6.sh <jar> <out-json> [duration]
 #
@@ -55,13 +56,6 @@ for _ in $(seq 1 30); do
 done
 curl -fsS http://127.0.0.1:8080/health
 
-# Warm the JVM up unmeasured: a cold server cannot sustain the fixed arrival rate.
-k6 run --no-thresholds \
-  -e BASE_URL=http://127.0.0.1:8080 \
-  -e AUTH='ci:silo-ci-secret' \
-  -e DURATION=20s \
-  bench/k6/mixed.js >/dev/null
-
 for i in 1 2 3; do
   k6 run --summary-export="$DATA/run${i}.json" \
     -e BASE_URL=http://127.0.0.1:8080 \
@@ -70,11 +64,13 @@ for i in 1 2 3; do
     bench/k6/mixed.js
 done
 
-# Per-percentile median of the three runs so one noisy run doesn't skew the gate.
-median() {
-  jq -s --arg k "$1" '[.[].metrics.http_req_duration[$k]] | sort | .[1]' \
-    "$DATA/run1.json" "$DATA/run2.json" "$DATA/run3.json"
-}
-printf '{"metrics":{"http_req_duration":{"med":%s,"p(95)":%s,"p(99)":%s}}}\n' \
-  "$(median med)" "$(median 'p(95)')" "$(median 'p(99)')" > "$OUT"
+# Per-metric, per-percentile median of the three runs so one noisy run doesn't skew
+# the gate. Covers the combined metric and the GET/PUT sub-metrics mixed.js exports.
+jq -s '
+  [.[].metrics] as $runs
+  | {metrics: (["http_req_duration", "http_req_duration{op:get}", "http_req_duration{op:put}"]
+      | map(. as $m | {($m): (["med", "p(95)", "p(99)"]
+          | map(. as $k | {($k): ([$runs[][$m][$k]] | sort | .[1])}) | add)})
+      | add)}' \
+  "$DATA/run1.json" "$DATA/run2.json" "$DATA/run3.json" > "$OUT"
 echo "median-of-3 → $(cat "$OUT")"

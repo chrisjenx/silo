@@ -10,7 +10,7 @@ k6 run -e AUTH='user:secret' bench/k6/cold-put.js
 ```
 
 Common env vars: `BASE_URL` (default `http://localhost:8080`),
-`AUTH` (`user:password` for HTTP Basic), `DURATION` and `RATE` (requests/s, default 800; both `mixed.js`).
+`AUTH` (`user:password` for HTTP Basic), `DURATION` (`mixed.js`).
 
 The `bench.yml` workflow runs `mixed.js` for 5 minutes nightly and
 treats a > 10% p99 latency regression versus the cached baseline as

@@ -39,7 +39,8 @@ benchmark {
 // --- k6 latency regression gate (bench.yml) -------------------------------
 //
 // Parses two k6 `--summary-export` JSON files and fails if any tracked
-// percentile of the chosen metric regresses by more than -Pthreshold.
+// percentile of any -Pmetrics entry (comma-separated; default: GET and PUT
+// http_req_duration sub-metrics) regresses by more than -Pthreshold.
 // Writes a markdown table to -Psummary for the PR comment.
 //
 //   ./gradlew :bench:compareBaseline \
@@ -80,48 +81,62 @@ tasks.register("compareBaseline") {
     description = "Fail the build if a k6 percentile regresses past -Pthreshold versus the baseline."
 
     doLast {
-        val metric = (project.findProperty("metric") as String?) ?: "http_req_duration"
+        // Per-op by default: a faster GET shifts closed-loop VUs onto PUT, so a combined
+        // http_req_duration can rise even when neither op got slower.
+        val metrics =
+            ((project.findProperty("metrics") as String?) ?: "http_req_duration{op:get},http_req_duration{op:put}")
+                .split(',')
+                .map(String::trim)
+                .filter(String::isNotEmpty)
         val threshold = (project.findProperty("threshold") as String?)?.toDouble() ?: 0.10
         val currentArg =
             project.findProperty("current") as String?
                 ?: throw GradleException("Missing -Pcurrent=<k6 summary json>")
         val summaryFile = resolveFromRoot((project.findProperty("summary") as String?) ?: "bench-summary.md")
 
-        val current = readTrend(resolveFromRoot(currentArg), metric)
+        val currentFile = resolveFromRoot(currentArg)
         val baselineFile = (project.findProperty("baseline") as String?)?.let(::resolveFromRoot)
         val haveBaseline = baselineFile != null && baselineFile.exists() && baselineFile.length() > 0L
 
         val md = StringBuilder()
-        md.appendLine("### k6 `$metric` regression gate")
+        md.appendLine("### k6 latency regression gate")
         md.appendLine()
 
         if (!haveBaseline) {
             md.appendLine("No committed baseline yet — recording current numbers, gate skipped.")
-            md.appendLine()
-            md.appendLine("| metric | current (ms) |")
-            md.appendLine("|---|---|")
-            percentileKeys.forEach { (label, _) -> md.appendLine("| $label | ${"%.2f".format(current.getValue(label))} |") }
+            metrics.forEach { metric ->
+                val current = readTrend(currentFile, metric)
+                md.appendLine()
+                md.appendLine("| `$metric` | current (ms) |")
+                md.appendLine("|---|---|")
+                percentileKeys.forEach { (label, _) ->
+                    md.appendLine("| $label | ${"%.2f".format(current.getValue(label))} |")
+                }
+            }
             summaryFile.writeText(md.toString())
             logger.lifecycle("No baseline found; wrote ${summaryFile.name}, gate skipped.")
             return@doLast
         }
 
-        val baseline = readTrend(baselineFile, metric)
         val regressions = mutableListOf<String>()
-        md.appendLine("Fails if current > baseline × ${"%.2f".format(1 + threshold)} on any percentile.")
-        md.appendLine()
-        md.appendLine("| metric | baseline (ms) | current (ms) | Δ | status |")
-        md.appendLine("|---|---|---|---|---|")
-        percentileKeys.forEach { (label, _) ->
-            val base = baseline.getValue(label)
-            val cur = current.getValue(label)
-            val delta = if (base > 0.0) (cur - base) / base else 0.0
-            val regressed = delta > threshold
-            if (regressed) regressions += "$label +${"%.1f".format(delta * 100)}%"
-            val status = if (regressed) "❌ FAIL" else "✅"
-            md.appendLine(
-                "| $label | ${"%.2f".format(base)} | ${"%.2f".format(cur)} | ${"%+.1f".format(delta * 100)}% | $status |",
-            )
+        md.appendLine("Fails if current > baseline × ${"%.2f".format(1 + threshold)} on any percentile of any metric.")
+        metrics.forEach { metric ->
+            val current = readTrend(currentFile, metric)
+            val baseline = readTrend(baselineFile, metric)
+            md.appendLine()
+            md.appendLine("| `$metric` | baseline (ms) | current (ms) | Δ | status |")
+            md.appendLine("|---|---|---|---|---|")
+            percentileKeys.forEach { (label, _) ->
+                val base = baseline.getValue(label)
+                val cur = current.getValue(label)
+                val delta = if (base > 0.0) (cur - base) / base else 0.0
+                val regressed = delta > threshold
+                if (regressed) regressions += "$metric $label +${"%.1f".format(delta * 100)}%"
+                val status = if (regressed) "❌ FAIL" else "✅"
+                md.appendLine(
+                    "| $label | ${"%.2f".format(base)} | ${"%.2f".format(cur)} | ${"%+.1f".format(delta * 100)}% | $status |",
+                )
+            }
         }
         summaryFile.writeText(md.toString())
         logger.lifecycle("\n" + md.toString())
