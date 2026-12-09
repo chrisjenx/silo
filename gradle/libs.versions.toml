@@ -21,7 +21,7 @@ ktlint = "14.2.0"
 # don't reformat the codebase. Upgrade deliberately, in its own ktlintFormat-only PR.
 ktlintEngine = "1.0.1"
 detekt = "1.23.8"
-mockk = "1.14.12"
+mockk = "1.14.13"
 kotlinx-benchmark = "0.5.0"
 cyclonedx = "3.6.1"
 sigstore-java = "2.4.0"
