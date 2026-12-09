@@ -32,6 +32,10 @@ export const options = {
     // (:bench:compareBaseline vs the baseline) owns latency, not a fixed number.
     thresholds: {
         http_req_failed: ['rate<0.01'],
+        // Always-true thresholds: they only make k6 export the per-op sub-metrics, which
+        // :bench:compareBaseline gates separately (GET and PUT share the VU pool).
+        'http_req_duration{op:get}': ['max>=0'],
+        'http_req_duration{op:put}': ['max>=0'],
     },
 };
 
@@ -44,10 +48,10 @@ export default function () {
     const k = key(hot ? Math.floor(Math.random() * HOT_SIZE) : Math.floor(Math.random() * COLD_SIZE));
 
     if (Math.random() < 0.7) {
-        const res = http.get(`${silo.baseUrl}/cache/${k}`);
+        const res = http.get(`${silo.baseUrl}/cache/${k}`, { tags: { op: 'get' } });
         check(res, { 'GET 200|404': (r) => r.status === 200 || r.status === 404 });
     } else {
-        const res = http.put(`${silo.baseUrl}/cache/${k}`, PAYLOAD, { headers });
+        const res = http.put(`${silo.baseUrl}/cache/${k}`, PAYLOAD, { headers, tags: { op: 'put' } });
         check(res, { 'PUT 200': (r) => r.status === 200 });
     }
 }
