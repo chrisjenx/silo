@@ -59,6 +59,19 @@ jobs:
           build-mode: ${{ matrix.build-mode }}
           queries: security-extended
 
+      # The CodeQL Kotlin extractor lags Kotlin releases and hard-fails on a
+      # compiler newer than it supports ("Kotlin version X is too recent").
+      # Compile this job only with the newest Kotlin CodeQL accepts; the real
+      # build (ci.yml) still uses the version in libs.versions.toml. Bump or
+      # delete this step once CodeQL supports the catalog's Kotlin version.
+      - name: Pin Kotlin to a CodeQL-supported version
+        if: matrix.language == 'java-kotlin'
+        env:
+          CODEQL_KOTLIN_VERSION: 2.4.21
+        run: |
+          sed -i -E "s/^kotlin = \".*\"/kotlin = \"${CODEQL_KOTLIN_VERSION}\"/" gradle/libs.versions.toml
+          grep -q "^kotlin = \"${CODEQL_KOTLIN_VERSION}\"" gradle/libs.versions.toml
+
       - name: Compile (traced by CodeQL)
         if: matrix.build-mode == 'manual'
         # --no-build-cache / --rerun-tasks: CodeQL only sees code that is actually
