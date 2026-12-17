@@ -16,7 +16,7 @@ typesafe-config = "1.4.10"
 shadow = "9.6.1"
 spotless = "8.12.0"
 kover = "0.9.11"
-ktlint = "14.2.0"
+ktlint = "15.0.1"
 # ktlint *engine* (rule set), pinned separately from the Gradle plugin so plugin bumps
 # don't reformat the codebase. Upgrade deliberately, in its own ktlintFormat-only PR.
 ktlintEngine = "1.0.1"
