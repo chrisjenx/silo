@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/chrisjenx/silo/compare/v0.2.2...v0.2.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* **storage:** record reads so eviction is lru ([#178](https://github.com/chrisjenx/silo/issues/178)) ([e385b56](https://github.com/chrisjenx/silo/commit/e385b56ba0d68d57c055d5bfca397a0001846fbb))
+
 ## [0.2.2](https://github.com/chrisjenx/silo/compare/v0.2.1...v0.2.2) (2026-12-03)
 
 
