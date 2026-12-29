@@ -245,10 +245,21 @@ class SqliteMetadataIndex private constructor(
         upsertQueue.keys.removeAll(upserts.keys)
         val touches = HashMap(touchQueue)
         touchQueue.keys.removeAll(touches.keys)
+        if (upserts.isNotEmpty()) inTransaction { batchUpserts(upserts) }
+        if (touches.isEmpty()) return
+        // Best-effort: victim queries flush first, so a failed access-time write (full
+        // disk) must not stop the eviction that would free the space.
+        try {
+            inTransaction { batchTouches(touches) }
+        } catch (e: java.sql.SQLException) {
+            log.warn("could not write {} access times, dropping them", touches.size, e)
+        }
+    }
+
+    private inline fun inTransaction(block: () -> Unit) {
         connection.autoCommit = false
         try {
-            if (upserts.isNotEmpty()) batchUpserts(upserts)
-            if (touches.isNotEmpty()) batchTouches(touches)
+            block()
             connection.commit()
         } catch (e: java.sql.SQLException) {
             connection.rollback()
