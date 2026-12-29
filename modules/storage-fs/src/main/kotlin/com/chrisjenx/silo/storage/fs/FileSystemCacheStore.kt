@@ -132,6 +132,8 @@ class FileSystemCacheStore(
                 return@withContext null
             }
             hits.incrementAndGet()
+            // Buffered by the index, so a hit costs no SQLite write here.
+            metadataIndex?.touch(key, accessedAtMs = System.currentTimeMillis())
             val size = Files.size(path)
             val stream = Files.newInputStream(path, StandardOpenOption.READ)
             FsCacheReadHandle(stream.asSource().buffered(), size, stream)
