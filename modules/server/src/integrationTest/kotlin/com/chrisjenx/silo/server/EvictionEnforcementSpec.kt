@@ -78,4 +78,42 @@ class EvictionEnforcementSpec : BehaviorSpec({
             }
         }
     }
+
+    Given("two entries in a store that has room for one") {
+        When("the older entry was read after both were written") {
+            Then("the sweep evicts the entry that nobody read") {
+                TmpCacheRoot.create("silo-evict-lru-").use { root ->
+                    runBlocking {
+                        val index = SqliteMetadataIndex.open(root.resolve("silo.db"))
+                        val store =
+                            FileSystemCacheStore(
+                                root = root,
+                                metadataIndex = index,
+                                fsyncDirOnRename = false,
+                            )
+                        val engine =
+                            EvictionEngine(
+                                store = store,
+                                index = index,
+                                caps = EvictionCaps(maxBytes = ENTRY_BODY_BYTES.toLong(), maxEntries = Long.MAX_VALUE),
+                            )
+                        val older = CacheKey.requireValid(TestKeys.valid(seed = 1))
+                        val newer = CacheKey.requireValid(TestKeys.valid(seed = 2))
+                        listOf(older, newer).forEachIndexed { i, key ->
+                            val body = ByteArray(ENTRY_BODY_BYTES)
+                            store.put(key, body.size.toLong(), Buffer().apply { write(body) })
+                            index.upsert(key, body.size.toLong(), insertedAtMs = i + 1L)
+                        }
+
+                        store.get(older)?.close()
+                        engine.sweep()
+
+                        store.has(older) shouldBe true
+                        store.has(newer) shouldBe false
+                        index.close()
+                    }
+                }
+            }
+        }
+    }
 })
